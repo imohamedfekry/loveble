@@ -37,7 +37,7 @@ export function ImageLightbox({
       <DialogContent
         showCloseButton={false}
         overlayClassName="bg-black/85 backdrop-blur-sm"
-        className="w-auto max-w-none gap-0 bg-transparent p-0 ring-0"
+        className="max-w-[92vw] max-h-[92vh] w-auto bg-transparent p-0 ring-0"
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>
 
@@ -46,7 +46,8 @@ export function ImageLightbox({
           <img
             src={imageSrc}
             alt={title}
-            className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
+            className="max-h-[85vh] max-w-[92vw] w-auto h-auto rounded-xl object-contain shadow-2xl"
+            draggable="false"
           />
         ) : null}
 

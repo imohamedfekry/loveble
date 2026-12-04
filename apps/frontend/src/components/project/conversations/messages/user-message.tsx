@@ -112,6 +112,7 @@ function MessageAttachments({
                 <img
                   src={previewUrl}
                   alt={file.name}
+                  draggable="false"
                   className="h-24 w-auto max-w-[180px] object-cover"
                 />
               </button>

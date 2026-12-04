@@ -237,6 +237,10 @@ export function ChatComposer({
     dragDepth.current = 0;
     setIsDragging(false);
 
+    // Only accept actual file drops from the OS, not internal drags
+    // (e.g. dragging an existing attachment image around the page).
+    if (!event.dataTransfer.types.includes("Files")) return;
+
     const files = Array.from(event.dataTransfer.files);
 
     if (files.length > 0) {

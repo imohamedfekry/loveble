@@ -130,6 +130,7 @@ export function ComposerAttachments({
                   <img
                     src={attachment.previewUrl}
                     alt={attachment.file.name}
+                    draggable="false"
                     className={cn(
                       "absolute inset-0 h-full w-full object-cover",
                       uploaded &&
