@@ -209,6 +209,10 @@ export const RESPONSE_MESSAGES = {
       code: 'STORAGE_CONFIRM_SUCCESS',
       message: 'Upload confirmed successfully.',
     },
+    DELETE_SUCCESS: {
+      code: 'STORAGE_DELETE_SUCCESS',
+      message: 'Upload deleted successfully.',
+    },
     URLS_SUCCESS: {
       code: 'STORAGE_URLS_SUCCESS',
       message: 'Signed URLs created successfully.',

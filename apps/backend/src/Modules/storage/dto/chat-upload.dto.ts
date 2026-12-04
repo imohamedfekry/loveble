@@ -36,9 +36,12 @@ export const PresignChatUploadSchema = v.object({
   ),
 });
 
-export const ConfirmChatUploadSchema = v.object({
+/** The key of a single upload; used to confirm or delete it. */
+export const ChatUploadKeySchema = v.object({
   key: keyField,
 });
+
+export const ConfirmChatUploadSchema = ChatUploadKeySchema;
 
 export const ChatAttachmentUrlsSchema = v.object({
   keys: v.pipe(
@@ -51,9 +54,8 @@ export const ChatAttachmentUrlsSchema = v.object({
 export type PresignChatUploadDto = v.InferOutput<
   typeof PresignChatUploadSchema
 >;
-export type ConfirmChatUploadDto = v.InferOutput<
-  typeof ConfirmChatUploadSchema
->;
+export type ChatUploadKeyDto = v.InferOutput<typeof ChatUploadKeySchema>;
+export type ConfirmChatUploadDto = ChatUploadKeyDto;
 export type ChatAttachmentUrlsDto = v.InferOutput<
   typeof ChatAttachmentUrlsSchema
 >;

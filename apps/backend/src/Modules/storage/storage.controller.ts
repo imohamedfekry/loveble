@@ -1,4 +1,10 @@
-import { BadRequestException, Body, Controller, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Post,
+} from '@nestjs/common';
 import { RESPONSE_MESSAGES } from '@loveble/utils';
 import { Auth, AuthUser } from 'src/common/decorator/auth-user.decorator';
 import type { User } from 'src/common/database/schema';
@@ -13,11 +19,13 @@ import {
 } from './chat-upload.policy';
 import type {
   ChatAttachmentUrlsDto,
+  ChatUploadKeyDto,
   ConfirmChatUploadDto,
   PresignChatUploadDto,
 } from './dto/chat-upload.dto';
 import {
   ChatAttachmentUrlsSchema,
+  ChatUploadKeySchema,
   ConfirmChatUploadSchema,
   PresignChatUploadSchema,
 } from './dto/chat-upload.dto';
@@ -129,6 +137,28 @@ export class StorageController {
       contentType: type.contentType,
       size: head.size,
     });
+  }
+
+  /**
+   * Removes an upload the user picked but never sent (removed from the
+   * composer, or the send was cancelled). Only a key this user's presign could
+   * have produced is accepted, so one user can never delete another user's
+   * object. Deleting a key that no longer exists is a no-op, which keeps the
+   * call safe to retry.
+   */
+  @Delete('chat')
+  async deleteChatUpload(
+    @Body({ schema: ChatUploadKeySchema }) body: ChatUploadKeyDto,
+    @AuthUser() user: User,
+  ) {
+    if (!parseChatUploadKey(String(user.id), body.key)) {
+      throw new BadRequestException(
+        fail(RESPONSE_MESSAGES.STORAGE.UPLOAD_NOT_FOUND),
+      );
+    }
+
+    await this.storage.delete(body.key);
+    return success(RESPONSE_MESSAGES.STORAGE.DELETE_SUCCESS);
   }
 
   /** Short-lived GET URLs so the chat can render image attachments. */

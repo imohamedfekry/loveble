@@ -14,6 +14,7 @@ import { isImageFile } from "./composer-files";
 import { fileMention } from "@/lib/chat-context";
 import {
   confirmChatUpload,
+  deleteChatUpload,
   presignChatUpload,
   uploadFileToS3,
 } from "@/lib/api/apis/storage";
@@ -155,6 +156,11 @@ export function useChatComposer({
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const uploadsRef = useRef(new Map<string, Promise<void>>());
+  // One controller per attachment so removing it can stop the XHR immediately.
+  const abortsRef = useRef(new Map<string, AbortController>());
+  // The presigned key, recorded synchronously the moment it exists. Removing a
+  // file mid-upload still needs the key to clean up the stored object.
+  const uploadKeysRef = useRef(new Map<string, string>());
   // Guards against a second submit while the first one is still waiting on an
   // in-flight upload; without it a fast double-click can create two projects.
   const sendingRef = useRef(false);
@@ -171,11 +177,17 @@ export function useChatComposer({
 
   // Object URLs only exist for the local preview; release any still attached
   // when the composer goes away (switching conversations, closing the page).
+  // Uploads still in flight are aborted so they cannot finish and store a file
+  // nobody will send. Already-uploaded files are left alone on purpose: the
+  // composer can unmount right after a successful send, and those keys are now
+  // referenced by the message.
   useEffect(
     () => () => {
       attachmentsRef.current.forEach((item) => {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       });
+      abortsRef.current.forEach((controller) => controller.abort());
+      abortsRef.current.clear();
     },
     [],
   );
@@ -321,17 +333,30 @@ export function useChatComposer({
   const startUpload = useCallback(
     (attachment: ComposerAttachment) => {
       const { id, file } = attachment;
+      const controller = new AbortController();
+      abortsRef.current.set(id, controller);
 
       const task = (async () => {
         try {
-          const ticket = await presignChatUpload({
-            name: file.name,
-            size: file.size,
-          });
-          await uploadFileToS3(ticket.data, file, (progress) =>
-            updateAttachment(id, { progress }),
+          const ticket = await presignChatUpload(
+            { name: file.name, size: file.size },
+            controller.signal,
           );
-          const confirmed = await confirmChatUpload(ticket.data.key);
+          // Record the key before the bytes go up: if the user removes the
+          // file now, this is what we delete from the bucket.
+          uploadKeysRef.current.set(id, ticket.data.key);
+          updateAttachment(id, { key: ticket.data.key });
+
+          await uploadFileToS3(
+            ticket.data,
+            file,
+            (progress) => updateAttachment(id, { progress }),
+            controller.signal,
+          );
+          const confirmed = await confirmChatUpload(
+            ticket.data.key,
+            controller.signal,
+          );
 
           updateAttachment(id, {
             status: "uploaded",
@@ -339,11 +364,16 @@ export function useChatComposer({
             key: confirmed.data.key,
           });
         } catch (error) {
+          // A cancel is not a failure: the attachment is already gone from the
+          // list, so there is nothing to mark.
+          if (controller.signal.aborted) return;
+
           updateAttachment(id, {
             status: "error",
             error: uploadErrorMessage(error),
           });
         } finally {
+          abortsRef.current.delete(id);
           uploadsRef.current.delete(id);
         }
       })();
@@ -392,26 +422,49 @@ export function useChatComposer({
   );
 
   const removeAttachment = useCallback((id: string) => {
-    setAttachments((current) => {
-      const target = current.find((item) => item.id === id);
+    // The message is already being written with these keys; deleting the
+    // objects now would break the attachment it references.
+    if (sendingRef.current) return;
 
-      if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
+    const target = attachmentsRef.current.find((item) => item.id === id);
+    if (!target) return;
 
-      return current.filter((item) => item.id !== id);
-    });
+    // Stop an in-flight upload first; otherwise it can still finish and store
+    // the file after the user removed it.
+    abortsRef.current.get(id)?.abort();
+    abortsRef.current.delete(id);
+
+    if (target.previewUrl) URL.revokeObjectURL(target.previewUrl);
+
+    // Best-effort cleanup of the stored object. The key is recorded as soon as
+    // presign resolves, so this also covers removal mid-upload. Failures are
+    // ignored: the file is already gone from the composer, and a missing
+    // object is not an error.
+    const key = uploadKeysRef.current.get(id) ?? target.key;
+    uploadKeysRef.current.delete(id);
+    if (key) void deleteChatUpload(key).catch(() => {});
+
+    setAttachments((current) => current.filter((item) => item.id !== id));
   }, []);
 
   const retryAttachment = useCallback(
     (id: string) => {
+      if (sendingRef.current) return;
+
       const target = attachmentsRef.current.find((item) => item.id === id);
       if (!target || uploadsRef.current.has(id)) return;
+
+      // A failed attempt may still have stored an object (the upload finished
+      // but confirm did not). Drop it before starting a fresh key.
+      const previousKey = uploadKeysRef.current.get(id) ?? target.key;
+      uploadKeysRef.current.delete(id);
+      if (previousKey) void deleteChatUpload(previousKey).catch(() => {});
 
       const next: ComposerAttachment = {
         ...target,
         status: "uploading",
         progress: 0,
+        key: undefined,
         error: undefined,
       };
 
@@ -476,15 +529,25 @@ export function useChatComposer({
         return;
       }
 
+      // The send succeeded, so these keys now belong to the message. Drop only
+      // the attachments that were sent — anything added while the request was
+      // in flight stays for the next message — and never delete from the bucket.
+      const sentIds = new Set(current.map((item) => item.id));
       setAttachments((list) => {
-        list.forEach((item) => {
-          if (item.previewUrl) {
-            URL.revokeObjectURL(item.previewUrl);
+        const remaining: ComposerAttachment[] = [];
+        for (const item of list) {
+          if (sentIds.has(item.id)) {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+            continue;
           }
-        });
-
-        return [];
+          remaining.push(item);
+        }
+        return remaining;
       });
+      for (const id of sentIds) {
+        uploadKeysRef.current.delete(id);
+        abortsRef.current.delete(id);
+      }
 
       applyExternalChange("");
     } finally {

@@ -32,17 +32,34 @@ export type ConfirmedChatUpload = {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-export function presignChatUpload(body: { name: string; size: number }) {
+export function presignChatUpload(
+  body: { name: string; size: number },
+  signal?: AbortSignal,
+) {
   return apiFetch<ChatUploadTicket>("/storage/chat/presign", {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify(body),
+    signal,
   });
 }
 
-export function confirmChatUpload(key: string) {
+export function confirmChatUpload(key: string, signal?: AbortSignal) {
   return apiFetch<ConfirmedChatUpload>("/storage/chat/confirm", {
     method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ key }),
+    signal,
+  });
+}
+
+/**
+ * Removes an upload that was picked but never sent. Best-effort by design: the
+ * caller fires it and forgets, and a key that is already gone is not an error.
+ */
+export function deleteChatUpload(key: string) {
+  return apiFetch<undefined>("/storage/chat", {
+    method: "DELETE",
     headers: JSON_HEADERS,
     body: JSON.stringify({ key }),
   });
@@ -73,8 +90,14 @@ export function uploadFileToS3(
   ticket: ChatUploadTicket,
   file: File,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError("Upload cancelled", 0));
+      return;
+    }
+
     const form = new FormData();
 
     for (const [field, value] of Object.entries(ticket.fields)) {
@@ -87,12 +110,18 @@ export function uploadFileToS3(
     request.open("POST", ticket.url, true);
     request.timeout = 5 * 60 * 1000;
 
+    const onAbort = () => request.abort();
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
+
     request.upload.onprogress = (event) => {
       if (!event.lengthComputable || !onProgress) return;
       onProgress(Math.round((event.loaded / event.total) * 100));
     };
 
     request.onload = () => {
+      cleanup();
+
       if (request.status >= 200 && request.status < 300) {
         resolve();
         return;
@@ -108,16 +137,25 @@ export function uploadFileToS3(
       );
     };
 
-    request.onerror = () =>
+    request.onerror = () => {
+      cleanup();
       reject(
         new ApiError(
           "The file could not be uploaded. Check your connection and try again.",
           0,
         ),
       );
+    };
 
-    request.ontimeout = () =>
+    request.ontimeout = () => {
+      cleanup();
       reject(new ApiError("The upload timed out. Please try again.", 0));
+    };
+
+    request.onabort = () => {
+      cleanup();
+      reject(new ApiError("Upload cancelled", 0));
+    };
 
     request.send(form);
   });
