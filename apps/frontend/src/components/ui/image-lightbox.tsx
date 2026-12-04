@@ -37,26 +37,28 @@ export function ImageLightbox({
       <DialogContent
         showCloseButton={false}
         overlayClassName="bg-black/85 backdrop-blur-sm"
-        className="max-w-[92vw] max-h-[92vh] w-auto bg-transparent p-0 ring-0"
+        className="fixed inset-0 z-50 w-full h-full max-w-none max-h-none bg-transparent p-4 ring-0"
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>
 
-        {imageSrc ? (
-          // eslint-disable-next-line @next/next/no-img-element -- local or short-lived signed URL
-          <img
-            src={imageSrc}
-            alt={title}
-            className="max-h-[85vh] max-w-[92vw] w-auto h-auto rounded-xl object-contain shadow-2xl"
-            draggable="false"
-          />
-        ) : null}
+        <div className="flex h-full w-full items-center justify-center">
+          {imageSrc ? (
+            // eslint-disable-next-line @next/next/no-img-element -- local or short-lived signed URL
+            <img
+              src={imageSrc}
+              alt={title}
+              className="max-h-[90vh] max-w-[95vw] w-auto h-auto rounded-xl object-contain shadow-2xl"
+              draggable="false"
+            />
+          ) : null}
+        </div>
 
         <button
           type="button"
           onClick={() => onOpenChange(false)}
           aria-label="Close preview"
           className={cn(
-            "absolute right-2 top-2 flex size-8 items-center justify-center rounded-full",
+            "fixed top-4 right-4 z-50 flex size-8 items-center justify-center rounded-full",
             "bg-black/55 text-white ring-1 ring-white/20 backdrop-blur-sm",
             "transition-[background-color,scale] duration-(--duration-quick) ease-(--ease-smooth-out) motion-reduce:transition-none",
             "hover:bg-black/70 active:scale-95",
