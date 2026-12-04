@@ -8,6 +8,20 @@ const keyField = v.pipe(
   v.maxLength(255, 'key is invalid'),
 );
 
+/**
+ * A file the browser already uploaded and confirmed. Used by both the message
+ * endpoint and the dashboard "create project from a prompt" endpoint, so the
+ * client can never describe a file's type — only point at a key it owns.
+ */
+export const ChatAttachmentRefSchema = v.object({
+  key: keyField,
+  name: v.pipe(
+    v.string('Attachment name must be a string'),
+    v.nonEmpty('Attachment name is required'),
+    v.maxLength(255, 'Attachment name cannot exceed 255 characters'),
+  ),
+});
+
 export const PresignChatUploadSchema = v.object({
   name: v.pipe(
     v.string('name must be a string'),
@@ -42,4 +56,7 @@ export type ConfirmChatUploadDto = v.InferOutput<
 >;
 export type ChatAttachmentUrlsDto = v.InferOutput<
   typeof ChatAttachmentUrlsSchema
+>;
+export type ChatAttachmentRefDto = v.InferOutput<
+  typeof ChatAttachmentRefSchema
 >;

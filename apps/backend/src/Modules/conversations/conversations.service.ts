@@ -78,8 +78,12 @@ export class ConversationsService {
    * derived from the key here, so a forged payload cannot change how a file is
    * read. Ownership is checked without touching S3: the key must be one this
    * user's presign could have produced.
+   *
+   * Public so the dashboard "create project from a prompt" flow can validate
+   * its attachments with the exact same rules before it writes the first
+   * message.
    */
-  private buildAttachmentParts(
+  buildAttachmentParts(
     attachments: CreateMessageDto['attachments'],
     userId: bigint,
   ): unknown[] {

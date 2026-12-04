@@ -10,6 +10,11 @@ import { ensureWorkspaceRunKey } from 'src/mastra/team/ownership';
 import { getNestApp } from '../../nest-context';
 import { RealtimeEmitService } from 'src/Modules/realtime/core/realtime-emit.service';
 import { FileRepository } from 'src/common/database/repositories/project/file.repository';
+import { MessageRepository } from 'src/common/database/repositories/conversations/message.repository';
+import {
+  ChatAttachmentsService,
+  filePartsFromMessageParts,
+} from 'src/Modules/ai/attachments/chat-attachments.service';
 import { buildProjectStructureContext } from 'src/Modules/ai/workspace/project-context';
 import { ensureProjectMaterialized } from 'src/Modules/ai/workspace/project-materialization';
 import {
@@ -43,12 +48,12 @@ export const buildConversationFunction = inngest.createFunction(
     const userId = String(event.data?.userId ?? '');
     const content = String(event.data?.content ?? '');
 
-    if (!projectId || !conversationId || !userId || !content) {
+    if (!projectId || !conversationId || !userId) {
       log.error(
         `✖ conversation/build missing data (projectId=${projectId} conversationId=${conversationId} userId=${userId})`,
       );
       throw new Error(
-        'conversation/build requires projectId, conversationId, userId, content',
+        'conversation/build requires projectId, conversationId, userId',
       );
     }
 
@@ -64,6 +69,23 @@ export const buildConversationFunction = inngest.createFunction(
 
       const app = getNestApp();
 
+      // Attachments are read from the persisted first message, exactly like
+      // `/ai/chat`: the message endpoint proved each key belongs to this user,
+      // and the server derives the media type from the key. The dashboard can
+      // therefore start a project from files alone, with no prompt.
+      const lastUserMessage = await app
+        .get(MessageRepository)
+        .findLatestUserMessage(BigInt(conversationId))
+        .catch(() => null);
+      const fileParts = filePartsFromMessageParts(lastUserMessage?.parts);
+      if (!content && fileParts.length === 0) {
+        throw new Error('conversation/build requires content or attachments');
+      }
+      const attachments = await app.get(ChatAttachmentsService).build(fileParts);
+      const requestText = [attachments.text, content]
+        .filter(Boolean)
+        .join('\n\n');
+
       // The agent workspace is database-backed: materialize the sandbox first
       // so the Next.js template exists in the database before the very
       // first turn. Otherwise the agent sees an empty project and rebuilds
@@ -71,14 +93,16 @@ export const buildConversationFunction = inngest.createFunction(
       await ensureProjectMaterialized(BigInt(projectId), 'the first build');
 
       // Give the first turn the current project structure as base context.
-      let agentInput = content;
+      let agentInput = requestText;
       try {
         const context = await buildProjectStructureContext(
           app.get(FileRepository),
           BigInt(projectId),
         );
         if (context) {
-          agentInput = `${context}\n\n<user_request>\n${content}\n</user_request>`;
+          agentInput = requestText
+            ? `${context}\n\n<user_request>\n${requestText}\n</user_request>`
+            : context;
         }
       } catch (error) {
         log.warn(
@@ -89,7 +113,12 @@ export const buildConversationFunction = inngest.createFunction(
       const message = {
         id: randomUUID(),
         role: 'user' as const,
-        parts: [{ type: 'text' as const, text: agentInput }],
+        parts: [
+          ...(agentInput
+            ? [{ type: 'text' as const, text: agentInput }]
+            : []),
+          ...attachments.images,
+        ],
       };
 
       const requestContext = new RequestContext<{
@@ -109,7 +138,14 @@ export const buildConversationFunction = inngest.createFunction(
 
       // Route by need: even the very first message of a project can reach the
       // team supervisor when the request spans several areas.
-      const route = await resolveChatAgent({ mode: 'build', message: content });
+      const route = await resolveChatAgent({
+        mode: 'build',
+        message:
+          content ||
+          (attachments.names.length > 0
+            ? `The user attached files: ${attachments.names.join(', ')}`
+            : 'Build the project'),
+      });
       log.log(
         `▶ route agent=${route.agentId} reason=${route.reason} conversationId=${conversationId}`,
       );

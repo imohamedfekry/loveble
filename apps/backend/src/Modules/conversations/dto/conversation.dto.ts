@@ -1,26 +1,13 @@
 import * as v from 'valibot';
 
 import { MAX_CHAT_FILES } from 'src/Modules/storage/chat-upload.policy';
+import { ChatAttachmentRefSchema } from 'src/Modules/storage/dto/chat-upload.dto';
 
 const titleField = v.pipe(
   v.string('Title must be a string'),
   v.nonEmpty('Title is required'),
   v.maxLength(255, 'Title cannot exceed 255 characters'),
 );
-
-/** A file the browser already uploaded and confirmed (see storage module). */
-const MessageAttachmentSchema = v.object({
-  key: v.pipe(
-    v.string('Attachment key must be a string'),
-    v.nonEmpty('Attachment key is required'),
-    v.maxLength(255, 'Attachment key is invalid'),
-  ),
-  name: v.pipe(
-    v.string('Attachment name must be a string'),
-    v.nonEmpty('Attachment name is required'),
-    v.maxLength(255, 'Attachment name cannot exceed 255 characters'),
-  ),
-});
 
 export const UpdateConversationSchema = v.object({
   title: v.optional(titleField),
@@ -36,7 +23,7 @@ export const CreateMessageSchema = v.pipe(
     ),
     attachments: v.optional(
       v.pipe(
-        v.array(MessageAttachmentSchema, 'attachments must be an array'),
+        v.array(ChatAttachmentRefSchema, 'attachments must be an array'),
         v.maxLength(MAX_CHAT_FILES, `at most ${MAX_CHAT_FILES} attachments`),
       ),
     ),

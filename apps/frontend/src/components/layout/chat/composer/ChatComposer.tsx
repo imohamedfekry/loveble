@@ -168,7 +168,7 @@ export function ChatComposer({
     desc: string;
   }) => {
     if (row.key === "attach") {
-      if (projectId) fileInputRef.current?.click();
+      fileInputRef.current?.click();
       return;
     }
 
@@ -341,17 +341,13 @@ export function ChatComposer({
                     side="top"
                     className="w-56!"
                   >
-                    {projectId && (
-                      <>
-                        <DropdownMenuItem
-                          onClick={() => fileInputRef.current?.click()}
-                        >
-                          <PaperclipIcon />
-                          Add files or photos
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
+                    <DropdownMenuItem
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <PaperclipIcon />
+                      Add files or photos
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
                         <ScrollIcon />

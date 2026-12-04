@@ -6,6 +6,7 @@ import type {
 } from "@loveble/types";
 
 import { ApiError, apiRequest } from "../api-fetch";
+import type { ChatAttachmentRef } from "./storage";
 
 export type GetProjectsParams = {
   page?: number;
@@ -223,6 +224,7 @@ export type CreateProjectResult = {
 export async function createProject(body: {
   name?: string;
   prompt?: string;
+  attachments?: ChatAttachmentRef[];
 }): Promise<CreateProjectResult> {
   try {
     const json = await apiRequest<MutationEnvelope>(`/projects/create`, {

@@ -5,11 +5,17 @@ import { FileIcon } from "@react-symbols/icons/utils";
 
 import { cn } from "@loveble/utils";
 
+import { isImageFile } from "./composer-files";
 import type { ComposerAttachment, ComposerVariant } from "./types";
 
-function isImageFile(file: File): boolean {
-  return file.type.startsWith("image/");
-}
+/** Small chip used for the retry/remove controls sitting on top of a preview. */
+const overlayButtonClass = cn(
+  "flex size-4 items-center justify-center rounded-full",
+  "bg-background/85 text-foreground shadow-sm backdrop-blur-sm",
+  "transition-[background-color,color,scale] duration-(--duration-quick) ease-(--ease-smooth-out) motion-reduce:transition-none",
+  "hover:bg-background active:scale-[0.96]",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
+);
 
 export function ComposerAttachments({
   attachments,
@@ -38,6 +44,71 @@ export function ComposerAttachments({
         const failed = attachment.status === "error";
         const isImage = isImageFile(attachment.file);
 
+        // The object URL exists the moment the file is picked, so the preview
+        // is rendered immediately and the upload progress sits on top of it
+        // instead of replacing it with a spinner + filename.
+        if (isImage && attachment.previewUrl) {
+          return (
+            <div
+              key={attachment.id}
+              title={failed ? attachment.error : attachment.file.name}
+              className={cn(
+                "group relative h-16 w-24 shrink-0 overflow-hidden border",
+                "bg-foreground/[0.05]",
+                pill ? "rounded-xl" : "rounded-lg",
+                failed ? "border-destructive/50" : "border-border",
+              )}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- local object URL */}
+              <img
+                src={attachment.previewUrl}
+                alt={attachment.file.name}
+                className={cn(
+                  "h-full w-full object-cover",
+                  (uploading || failed) && "opacity-70"
+                )}
+              />
+
+              {uploading && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-background/40 backdrop-blur-[1px]">
+                  <Loader2 className="size-4 animate-spin text-foreground" />
+                  <span className="text-[10px] font-medium tabular-nums text-foreground">
+                    {attachment.progress}%
+                  </span>
+                </div>
+              )}
+
+              {failed && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-destructive/45 text-white">
+                  <AlertCircle className="size-4" />
+                  <span className="text-[9px] font-medium">Failed</span>
+                </div>
+              )}
+
+              <div className="absolute right-1 top-1 flex items-center gap-1">
+                {failed && (
+                  <button
+                    type="button"
+                    aria-label={`Retry ${attachment.file.name}`}
+                    onClick={() => onRetry(attachment.id)}
+                    className={overlayButtonClass}
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Remove ${attachment.file.name}`}
+                  onClick={() => onRemove(attachment.id)}
+                  className={overlayButtonClass}
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            </div>
+          );
+        }
+
         return (
           <div
             key={attachment.id}
@@ -47,46 +118,26 @@ export function ComposerAttachments({
               "bg-foreground/[0.05] border border-border px-1.5 py-1",
               "text-[11.5px] text-foreground",
               failed && "border-destructive/40 bg-destructive/[0.06] text-destructive",
-              pill ? "rounded-full" : "rounded-lg",
-              isImage && !uploading && !failed && "h-16 w-24"
+              pill ? "rounded-full" : "rounded-lg"
             )}
           >
-            {isImage && attachment.previewUrl && !uploading && !failed ? (
-              <div className="relative h-full w-full shrink-0 overflow-hidden rounded-md">
-                {/* eslint-disable-next-line @next/next/no-img-element -- local object URL */}
-                <img
-                  src={attachment.previewUrl}
-                  alt={attachment.file.name}
-                  className="h-full w-full object-cover"
+            <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+              {uploading ? (
+                <Loader2 className="size-3 animate-spin text-muted-foreground" />
+              ) : failed ? (
+                <AlertCircle className="size-3.5 shrink-0" />
+              ) : (
+                <FileIcon
+                  fileName={attachment.file.name}
+                  autoAssign
+                  className="size-3.5 shrink-0"
                 />
-                <div className="absolute inset-0 flex items-center justify-center gap-1">
-                  {uploading && (
-                    <Loader2 className="size-4 animate-spin text-white/80" />
-                  )}
-                  {failed && <AlertCircle className="size-4 text-white/80" />}
-                </div>
-              </div>
-            ) : (
-              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                {uploading ? (
-                  <Loader2 className="size-3 animate-spin text-muted-foreground" />
-                ) : failed ? (
-                  <AlertCircle className="size-3.5 shrink-0" />
-                ) : (
-                  <FileIcon
-                    fileName={attachment.file.name}
-                    autoAssign
-                    className="size-3.5 shrink-0"
-                  />
-                )}
-              </span>
-            )}
+              )}
+            </span>
 
-            {!isImage || uploading || failed ? (
-              <span className="max-w-36 truncate">
-                {attachment.file.name}
-              </span>
-            ) : null}
+            <span className="max-w-36 truncate">
+              {attachment.file.name}
+            </span>
 
             {uploading && (
               <span className="tabular-nums text-[10.5px] text-muted-foreground">

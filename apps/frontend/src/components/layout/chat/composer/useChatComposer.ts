@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { DEFAULT_EFFORT, MODELS, SOURCES } from "./composer-data";
+import { isImageFile } from "./composer-files";
 import { fileMention } from "@/lib/chat-context";
 import {
   confirmChatUpload,
@@ -71,9 +72,8 @@ function createAttachment(file: File): ComposerAttachment {
   return {
     id: `${file.name}-${file.size}-${file.lastModified}`,
     file,
-    previewUrl: file.type.startsWith("image/")
-      ? URL.createObjectURL(file)
-      : undefined,
+    // Set synchronously: the preview is visible before the upload starts.
+    previewUrl: isImageFile(file) ? URL.createObjectURL(file) : undefined,
     status: "uploading",
     progress: 0,
   };
@@ -155,6 +155,9 @@ export function useChatComposer({
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const uploadsRef = useRef(new Map<string, Promise<void>>());
+  // Guards against a second submit while the first one is still waiting on an
+  // in-flight upload; without it a fast double-click can create two projects.
+  const sendingRef = useRef(false);
   const fileErrorTimerRef = useRef<number | null>(null);
 
   useEffect(
@@ -162,6 +165,17 @@ export function useChatComposer({
       if (fileErrorTimerRef.current !== null) {
         window.clearTimeout(fileErrorTimerRef.current);
       }
+    },
+    [],
+  );
+
+  // Object URLs only exist for the local preview; release any still attached
+  // when the composer goes away (switching conversations, closing the page).
+  useEffect(
+    () => () => {
+      attachmentsRef.current.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
     },
     [],
   );
@@ -248,7 +262,6 @@ export function useChatComposer({
 
     if (menu === "at") {
       return SOURCES
-        .filter((source) => projectId || !source.attach)
         .filter((source) => source.name.toLowerCase().includes(query))
         .map((source) => ({
           key: source.key,
@@ -258,7 +271,7 @@ export function useChatComposer({
     }
 
     return [];
-  }, [menu, projectId, query, fileRows]);
+  }, [menu, query, fileRows]);
 
   const canSend =
     value.trim().length > 0 ||
@@ -343,10 +356,9 @@ export function useChatComposer({
 
   const addFiles = useCallback(
     (files: FileList | File[]) => {
-      // Attachments belong to a project conversation; the standalone dashboard
-      // composer has nothing to attach them to.
-      if (!projectId) return;
-
+      // Attachments work in every composer: inside a project the message is
+      // written to the conversation, on the dashboard it starts a new project
+      // with the files as the first turn.
       const incoming = Array.from(files);
       if (!incoming.length) return;
 
@@ -376,7 +388,7 @@ export function useChatComposer({
       setAttachments((current) => [...current, ...next]);
       next.forEach((attachment) => void startUpload(attachment));
     },
-    [flashFileError, projectId, startUpload],
+    [flashFileError, startUpload],
   );
 
   const removeAttachment = useCallback((id: string) => {
@@ -432,47 +444,52 @@ export function useChatComposer({
   );
 
   const send = useCallback(async () => {
-    if (!canSend) return;
-
-    // Attachments are uploaded on pick; wait out the tail instead of blocking
-    // the button, so a small file never makes the composer feel stuck.
-    const pending = [...uploadsRef.current.values()];
-    if (pending.length > 0) {
-      await Promise.allSettled(pending);
-    }
-
-    const current = attachmentsRef.current;
-    if (current.some((item) => item.status === "error")) {
-      flashFileError("Remove or retry the failed attachments before sending.");
-      return;
-    }
-    if (current.some((item) => item.status !== "uploaded")) return;
+    if (!canSend || sendingRef.current) return;
+    sendingRef.current = true;
 
     try {
-      await onSend?.({
-        text: value.trim(),
-        attachments: current.map((item) => ({
-          key: item.key!,
-          name: item.file.name,
-        })),
+      // Attachments are uploaded on pick; wait out the tail instead of blocking
+      // the button, so a small file never makes the composer feel stuck.
+      const pending = [...uploadsRef.current.values()];
+      if (pending.length > 0) {
+        await Promise.allSettled(pending);
+      }
+
+      const current = attachmentsRef.current;
+      if (current.some((item) => item.status === "error")) {
+        flashFileError("Remove or retry the failed attachments before sending.");
+        return;
+      }
+      if (current.some((item) => item.status !== "uploaded")) return;
+
+      try {
+        await onSend?.({
+          text: value.trim(),
+          attachments: current.map((item) => ({
+            key: item.key!,
+            name: item.file.name,
+          })),
+        });
+      } catch {
+        // The send failed (network or API): keep the text and the pills so
+        // nothing the user typed is lost.
+        return;
+      }
+
+      setAttachments((list) => {
+        list.forEach((item) => {
+          if (item.previewUrl) {
+            URL.revokeObjectURL(item.previewUrl);
+          }
+        });
+
+        return [];
       });
-    } catch {
-      // The send failed (network or API): keep the text and the pills so
-      // nothing the user typed is lost.
-      return;
+
+      applyExternalChange("");
+    } finally {
+      sendingRef.current = false;
     }
-
-    setAttachments((list) => {
-      list.forEach((item) => {
-        if (item.previewUrl) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      });
-
-      return [];
-    });
-
-    applyExternalChange("");
   }, [
     applyExternalChange,
     canSend,

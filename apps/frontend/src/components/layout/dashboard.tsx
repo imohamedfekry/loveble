@@ -31,22 +31,32 @@ export const Dashboard = () => {
     setError(null);
 
     const text = payload.text.trim();
-    if (!text) return;
+    const attachments = payload.attachments ?? [];
+    if (!text && attachments.length === 0) return;
 
     setIsSubmitting(true);
     try {
-      const res = await createProject({ prompt: text });
-      if (res.success && res.project?.id) {
-        useProjectsStore.getState().addProject(res.project);
-        setValue("");
-        router.push(`/project/${res.project.id}`);
-      } else {
-        setError(res.message || CREATE_ERROR);
-        setValue(text);
+      // The dashboard composer has no project yet, so the files become the
+      // first turn of the project we are about to create. A text-only prompt
+      // is still the common case; either half may be missing.
+      const res = await createProject({
+        ...(text ? { prompt: text } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      });
+
+      if (!res.success || !res.project?.id) {
+        const message = res.message || CREATE_ERROR;
+        setError(message);
+        // Rethrow so the composer keeps the draft and the attachment pills.
+        throw new Error(message);
       }
+
+      useProjectsStore.getState().addProject(res.project);
+      setValue("");
+      router.push(`/project/${res.project.id}`);
     } catch (err) {
       setError(toErrorMessage(err));
-      setValue(text);
+      throw err;
     } finally {
       setIsSubmitting(false);
     }

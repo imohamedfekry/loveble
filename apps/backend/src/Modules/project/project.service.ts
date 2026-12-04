@@ -77,11 +77,27 @@ export class projectService {
     });
   }
   async create(body: ProjectDto, req: AuthenticatedRequest) {
-    const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     const explicitName = typeof body.name === 'string' ? body.name.trim() : '';
+    const attachments = body.attachments ?? [];
+
+    // Validate the attachment keys before writing anything: a key that does not
+    // belong to this user must fail the request, not leave a project behind
+    // whose first message is missing.
+    const attachmentParts = this.conversationsService.buildAttachmentParts(
+      attachments,
+      req.user.id,
+    );
 
     const hasExplicitName = Boolean(explicitName);
-    const placeholderName = deriveDefaultName(prompt) || 'Untitled project';
+    const firstAttachmentName = (attachments[0]?.name ?? '').replace(
+      /\.[^.]+$/,
+      '',
+    );
+    const placeholderName =
+      deriveDefaultName(prompt) ||
+      deriveDefaultName(firstAttachmentName) ||
+      'Untitled project';
     const project = await this.projectRepository.create({
       userId: req.user.id,
       name: hasExplicitName ? explicitName : placeholderName,
@@ -94,19 +110,21 @@ export class projectService {
       project,
     );
 
-    if (!explicitName && prompt) {
+    if (!explicitName && (prompt || attachments.length > 0)) {
       try {
         const { conversation } =
           await this.conversationsService.createWithInitialMessage(
             project.id,
             prompt,
+            attachmentParts,
           );
         this.logger.log(
           `created initial conversation ${conversation.id} for project ${project.id}`,
         );
 
         // The dashboard prompt flow never calls /ai/chat, so the build agent
-        // would never run here. Kick it off server-side instead.
+        // would never run here. Kick it off server-side instead. The build
+        // function reads any attachments back from the persisted message.
         void this.inngestService
           .runFirstBuild({
             projectId: project.id.toString(),

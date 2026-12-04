@@ -1,5 +1,8 @@
 import * as v from 'valibot';
 
+import { MAX_CHAT_FILES } from 'src/Modules/storage/chat-upload.policy';
+import { ChatAttachmentRefSchema } from 'src/Modules/storage/dto/chat-upload.dto';
+
 enum ImportStatus {
   importing = 'importing',
   completed = 'completed',
@@ -8,7 +11,6 @@ enum ImportStatus {
 
 const promptField = v.pipe(
   v.string('Prompt must be a string'),
-  v.minLength(10, 'Describe your app a bit more (at least 10 characters)'),
   v.maxLength(20_000, 'Prompt cannot exceed 20000 characters'),
 );
 
@@ -22,10 +24,19 @@ export const ProjectSchema = v.pipe(
   v.object({
     prompt: v.optional(promptField),
     name: v.optional(nameField),
+    attachments: v.optional(
+      v.pipe(
+        v.array(ChatAttachmentRefSchema, 'attachments must be an array'),
+        v.maxLength(MAX_CHAT_FILES, `at most ${MAX_CHAT_FILES} attachments`),
+      ),
+    ),
   }),
   v.check(
-    (input) => Boolean(input.prompt || input.name),
-    'Either prompt or name is required',
+    (input) =>
+      Boolean(input.name) ||
+      (input.prompt?.trim().length ?? 0) >= 10 ||
+      (input.attachments?.length ?? 0) > 0,
+    'Describe your app a bit more (at least 10 characters) or attach a file',
   ),
 );
 
