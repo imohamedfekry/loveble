@@ -200,6 +200,41 @@ export const RESPONSE_MESSAGES = {
       message: 'Memory cleared successfully.',
     },
   },
+  STORAGE: {
+    PRESIGN_SUCCESS: {
+      code: 'STORAGE_PRESIGN_SUCCESS',
+      message: 'Upload URL created successfully.',
+    },
+    CONFIRM_SUCCESS: {
+      code: 'STORAGE_CONFIRM_SUCCESS',
+      message: 'Upload confirmed successfully.',
+    },
+    URLS_SUCCESS: {
+      code: 'STORAGE_URLS_SUCCESS',
+      message: 'Signed URLs created successfully.',
+    },
+    UPLOAD_NOT_FOUND: {
+      code: 'STORAGE_UPLOAD_NOT_FOUND',
+      message: 'The uploaded file could not be found. Please upload it again.',
+    },
+    UPLOAD_TOO_LARGE: {
+      code: 'STORAGE_UPLOAD_TOO_LARGE',
+      message: 'This file is larger than the allowed size.',
+    },
+    UPLOAD_UNSUPPORTED_TYPE: {
+      code: 'STORAGE_UPLOAD_UNSUPPORTED_TYPE',
+      message:
+        'This file type is not supported. Attach images (png, jpg, webp, gif), documents (pdf, docx) or text and code files.',
+    },
+    UPLOAD_TYPE_MISMATCH: {
+      code: 'STORAGE_UPLOAD_TYPE_MISMATCH',
+      message: 'The uploaded file does not match the file type it claims.',
+    },
+    UPLOAD_UNREADABLE: {
+      code: 'STORAGE_UPLOAD_UNREADABLE',
+      message: 'The uploaded file could not be read.',
+    },
+  },
   FILE: {
     FETCH_SUCCESS: {
       code: 'FILE_FETCH_SUCCESS',

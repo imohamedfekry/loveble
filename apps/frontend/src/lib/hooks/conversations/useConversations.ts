@@ -2,6 +2,7 @@
 
 import { useCallback } from "react";
 import { apiFetch } from "@/lib/api/api-fetch";
+import type { ChatAttachmentRef } from "@/lib/api/apis/storage";
 import { useMessagesStore } from "@/store/messages.store";
 import type { ApiSuccess } from "@loveble/types/envelope";
 import type { Message } from "@/store/messages.store";
@@ -136,13 +137,17 @@ export const useMessages = (conversationId: bigint | string | null) => {
 export async function sendMessageToConversation(
   conversationId: bigint,
   content: string,
+  attachments?: ChatAttachmentRef[],
 ): Promise<Message | null> {
   const result = await apiRequest<{ message: any }>(
     `${API_BASE}/${conversationId}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        ...(attachments?.length ? { attachments } : {}),
+      }),
     },
   );
   const message = result?.data?.message;
@@ -195,13 +200,17 @@ export async function stopConversationGeneration(
 export async function sendFirstMessage(
   projectId: string | null,
   content: string,
+  attachments?: ChatAttachmentRef[],
 ): Promise<{ conversation: any; message: Message } | null> {
   const result = await apiRequest<{ conversation: any; message: any }>(
     `${API_BASE}/project/${projectId}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        ...(attachments?.length ? { attachments } : {}),
+      }),
     },
   );
   const conversation = result?.data?.conversation;

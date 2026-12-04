@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Post, Req, Res, BadRequestException } from '@nestjs/common';
 import { Auth, AuthUser } from 'src/common/decorator/auth-user.decorator';
 import type { User } from 'src/common/database/schema';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +16,10 @@ import { buildProjectStructureContext } from './workspace/project-context';
 import { ensureProjectMaterialized } from './workspace/project-materialization';
 import { ChatRequestSchema } from './dto/chat.dto';
 import type { ChatRequestDto } from './dto/chat.dto';
+import {
+  ChatAttachmentsService,
+  filePartsFromMessageParts,
+} from './attachments/chat-attachments.service';
 
 // Upper bound on how long we wait for the agent stream to be created. A slow
 // model call (Bifrost/Ollama) or a hanging pre-stream step must not leave the
@@ -77,6 +81,7 @@ export class ChatController {
   constructor(
     private readonly messageRepository: MessageRepository,
     private readonly fileRepository: FileRepository,
+    private readonly chatAttachments: ChatAttachmentsService,
   ) {}
 
   @Post()
@@ -96,13 +101,32 @@ export class ChatController {
       reply.raw.once('close', () => {
         if (!reply.raw.writableFinished) abortController.abort();
       });
+      // Attachments come from the persisted user message, not from the request
+      // body: the message endpoint already proved each key belongs to this user
+      // and derived its media type. A client cannot describe a file here.
+      const lastUserMessage = await this.messageRepository
+        .findLatestUserMessage(BigInt(body.conversationId))
+        .catch(() => null);
+      const fileParts = filePartsFromMessageParts(lastUserMessage?.parts);
+
+      if (!body.message && fileParts.length === 0) {
+        throw new BadRequestException(
+          'Provide a message or at least one attachment',
+        );
+      }
+
+      const attachments = await this.chatAttachments.build(fileParts);
+      const prompt = [attachments.text, body.message]
+        .filter(Boolean)
+        .join('\n\n');
+
       // The agent prompt is built entirely on the server. The current message
       // is the only thing taken from the client; prior turns come from Mastra
       // memory, scoped to this conversation (thread) so threads never share.
       // On the first turn of a conversation, prepend the current project
       // structure so the agent starts from the scaffold that already exists
       // instead of recreating every file.
-      let agentInput = body.message;
+      let agentInput = prompt;
       const isFirstTurn = await this.messageRepository
         .countByConversation(BigInt(body.conversationId))
         .then((count) => count <= 1)
@@ -119,14 +143,17 @@ export class ChatController {
           BigInt(body.projectId),
         ).catch(() => null);
         if (context) {
-          agentInput = `${context}\n\n<user_request>\n${body.message}\n</user_request>`;
+          agentInput = `${context}\n\n<user_request>\n${prompt}\n</user_request>`;
         }
       }
 
       const message = {
         id: randomUUID(),
         role: 'user' as const,
-        parts: [{ type: 'text' as const, text: agentInput }],
+        parts: [
+          ...(agentInput ? [{ type: 'text' as const, text: agentInput }] : []),
+          ...attachments.images,
+        ],
       };
 
       // Plan vs build decides which chat agent runs. Plan mode is intentionally
@@ -139,7 +166,12 @@ export class ChatController {
       // like any other, so a large first prompt can still reach the team. The
       // LLM tie-breaker only runs for messages the heuristic cannot place and
       // has a hard 4s budget, so routing never stalls the response.
-      const route = await resolveChatAgent({ mode, message: body.message });
+      const route = await resolveChatAgent({
+        mode,
+        message:
+          body.message ||
+          `The user attached files: ${attachments.names.join(', ')}`,
+      });
       const agentId = route.agentId;
       console.log(
         `[ChatController] agent=${agentId} reason=${route.reason} mode=${mode}`,

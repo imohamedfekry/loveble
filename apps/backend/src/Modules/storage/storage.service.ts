@@ -5,6 +5,7 @@
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -41,6 +42,35 @@ export class StorageService {
     };
   }
 
+  /**
+   * Browser-facing POST policy. The key, the Content-Type and the size range
+   * are pinned by the signature, so a client cannot store anything the presign
+   * endpoint did not describe — `file.type` from the browser is irrelevant.
+   */
+  async createUploadPost(params: {
+    key: string;
+    contentType: string;
+    maxBytes: number;
+    expiresIn: number;
+  }) {
+    const { url, fields } = await createPresignedPost(this.client, {
+      Bucket: this.bucket,
+      Key: params.key,
+      Expires: params.expiresIn,
+      Fields: {
+        'Content-Type': params.contentType,
+        success_action_status: '204',
+      },
+      Conditions: [
+        ['eq', '$key', params.key],
+        ['eq', '$Content-Type', params.contentType],
+        ['content-length-range', 1, params.maxBytes],
+      ],
+    });
+
+    return { url, fields };
+  }
+
   async download(key: string) {
     return this.client.send(
       new GetObjectCommand({
@@ -69,6 +99,67 @@ export class StorageService {
     } catch {
       return false;
     }
+  }
+
+  /** HeadObject metadata, or `null` when the object does not exist. */
+  async stat(
+    key: string,
+  ): Promise<{ size: number; contentType: string } | null> {
+    try {
+      const head = await this.client.send(
+        new HeadObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+        }),
+      );
+
+      return {
+        size: head.ContentLength ?? 0,
+        contentType: head.ContentType ?? '',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** First bytes of an object, used for signature checks. */
+  async readHead(key: string, bytes: number): Promise<Uint8Array> {
+    const object = await this.client.send(
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Range: `bytes=0-${Math.max(0, bytes - 1)}`,
+      }),
+    );
+
+    if (!object.Body) return new Uint8Array();
+
+    return object.Body.transformToByteArray();
+  }
+
+  /**
+   * Full object, but only when it fits in `maxBytes`. The size is read from
+   * the response header first, so an oversized object is never buffered.
+   */
+  async downloadCapped(
+    key: string,
+    maxBytes: number,
+  ): Promise<Uint8Array | null> {
+    const object = await this.client.send(
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }),
+    );
+
+    if (!object.Body) return new Uint8Array();
+    if ((object.ContentLength ?? 0) > maxBytes) {
+      // Node's body is a Readable; abort it instead of buffering a huge file.
+      (object.Body as { destroy?: () => void }).destroy?.();
+      return null;
+    }
+
+    return object.Body.transformToByteArray();
   }
 
   async getSignedUrl(key: string, expiresIn = 60 * 60) {

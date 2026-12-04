@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  Logger,
+} from '@nestjs/common';
 import type { AuthenticatedRequest } from 'src/common/Global/security/types/auth-request.type';
 import { RESPONSE_MESSAGES } from '@loveble/utils';
 import { fail, success } from 'src/common/utils/response.util';
@@ -13,6 +18,11 @@ import { ConversationRepository } from 'src/common/database/repositories/convers
 import { MessageRepository } from 'src/common/database/repositories/conversations/message.repository';
 import { ProjectRepository } from 'src/common/database/repositories/project/project.repository';
 import { abortActiveBuild } from 'src/common/inngest/functions/conversation/build-abort.registry';
+import {
+  parseChatUploadKey,
+  resolveChatUploadType,
+  sanitizeAttachmentName,
+} from '../storage/chat-upload.policy';
 import type {
   CreateAssistantMessageDto,
   CreateMessageDto,
@@ -62,6 +72,39 @@ export class ConversationsService {
     return conversation;
   }
 
+  /**
+   * Turns the client's `{ key, name }` references into the file parts stored on
+   * the message. Everything the agent later relies on (media type, kind) is
+   * derived from the key here, so a forged payload cannot change how a file is
+   * read. Ownership is checked without touching S3: the key must be one this
+   * user's presign could have produced.
+   */
+  private buildAttachmentParts(
+    attachments: CreateMessageDto['attachments'],
+    userId: bigint,
+  ): unknown[] {
+    if (!attachments?.length) return [];
+
+    return attachments.map((attachment) => {
+      const parsed = parseChatUploadKey(String(userId), attachment.key);
+      const type = parsed ? resolveChatUploadType(parsed.extension) : null;
+
+      if (!type) {
+        throw new BadRequestException(
+          fail(RESPONSE_MESSAGES.STORAGE.UPLOAD_NOT_FOUND),
+        );
+      }
+
+      return {
+        type: 'file',
+        key: attachment.key,
+        name: sanitizeAttachmentName(attachment.name),
+        mediaType: type.contentType,
+        kind: type.kind,
+      };
+    });
+  }
+
   async createFirstMessage(
     projectId: bigint,
     body: CreateMessageDto,
@@ -71,6 +114,7 @@ export class ConversationsService {
     const { conversation, message } = await this.createWithInitialMessage(
       projectId,
       body.content,
+      this.buildAttachmentParts(body.attachments, req.user.id),
     );
     return success(RESPONSE_MESSAGES.MESSAGE.CREATE.SUCCESS, {
       conversation,
@@ -78,7 +122,11 @@ export class ConversationsService {
     });
   }
 
-  async createWithInitialMessage(projectId: bigint, content: string) {
+  async createWithInitialMessage(
+    projectId: bigint,
+    content: string,
+    parts?: unknown[],
+  ) {
     const conversation = await this.conversationRepository.create({
       projectId,
       title: null,
@@ -88,6 +136,7 @@ export class ConversationsService {
       conversationId: conversation.id,
       projectId,
       content,
+      parts: parts && parts.length > 0 ? parts : null,
       role: 'user',
       status: 'completed',
     });
@@ -103,7 +152,7 @@ export class ConversationsService {
       .nameConversation({
         conversationId: conversation.id.toString(),
         projectId: projectId.toString(),
-        text: content,
+        text: this.namingText(content, parts),
       })
       .catch((err) => this.logger.warn(`name-conversation failed: ${err}`));
 
@@ -187,6 +236,19 @@ export class ConversationsService {
     });
   }
 
+  /** Conversation titles still make sense when the turn is a bare attachment. */
+  private namingText(content: string, parts?: unknown[]): string {
+    const text = content.trim();
+    if (text) return text;
+
+    const names = (parts ?? [])
+      .map((part) => part as { type?: unknown; name?: unknown })
+      .filter((part) => part?.type === 'file' && typeof part.name === 'string')
+      .map((part) => part.name as string);
+
+    return names.length > 0 ? `Attached: ${names.join(', ')}` : 'New conversation';
+  }
+
   async createMessage(
     conversationId: bigint,
     body: CreateMessageDto,
@@ -197,10 +259,13 @@ export class ConversationsService {
       req,
     );
 
+    const parts = this.buildAttachmentParts(body.attachments, req.user.id);
+
     const message = await this.messageRepository.create({
       conversationId,
       projectId: conversation.projectId,
       content: body.content,
+      parts: parts.length > 0 ? parts : null,
       role: 'user',
       status: 'completed',
     });
@@ -219,7 +284,7 @@ export class ConversationsService {
           .nameConversation({
             conversationId: conversationId.toString(),
             projectId: conversation.projectId.toString(),
-            text: body.content,
+            text: this.namingText(body.content, parts),
           })
           .catch((err) => this.logger.warn(`name-conversation failed: ${err}`));
       }

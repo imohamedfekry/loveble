@@ -57,7 +57,7 @@ import {
 import { BRANDS, GLYPHS } from "./omposer-data-icons";
 import { useChatComposer } from "./useChatComposer";
 import { VoiceWave } from "./voice-wave";
-import type { ComposerMode, ComposerVariant } from "./types";
+import type { ComposerMode, ComposerSendPayload, ComposerVariant } from "./types";
 import type { ChatContextItem } from "@/store/chat-context.store";
 import { useFileDragStore } from "@/store/file-drag.store";
 import { ComposerBump } from "./ComposerBump";
@@ -93,10 +93,7 @@ export function ChatComposer({
   variant?: ComposerVariant;
   value: string;
   onChange: (value: string) => void;
-  onSend?: (payload: {
-    text: string;
-    files: File[];
-  }) => void;
+  onSend?: (payload: ComposerSendPayload) => void | Promise<void>;
   onStop?: () => void;
   sending?: boolean;
   projectId?: string;
@@ -122,6 +119,8 @@ export function ChatComposer({
     attachments,
     addFiles,
     removeAttachment,
+    retryAttachment,
+    fileError,
 
     connected,
     setConnected,
@@ -169,7 +168,7 @@ export function ChatComposer({
     desc: string;
   }) => {
     if (row.key === "attach") {
-      fileInputRef.current?.click();
+      if (projectId) fileInputRef.current?.click();
       return;
     }
 
@@ -264,7 +263,7 @@ export function ChatComposer({
             if (sending) {
               onStop?.();
             } else {
-              send();
+              void send();
             }
           }}
         >
@@ -289,7 +288,7 @@ export function ChatComposer({
                 "ring-2 ring-primary/30",
               )}
             >
-              {(mentions.length > 0 || attachments.length > 0) && (
+              {(mentions.length > 0 || attachments.length > 0 || fileError) && (
                 <AIChatComposerHeader>
                   <ComposerMentions
                     mentions={mentions}
@@ -301,7 +300,13 @@ export function ChatComposer({
                     attachments={attachments}
                     variant={variant}
                     onRemove={removeAttachment}
+                    onRetry={retryAttachment}
                   />
+                  {fileError && (
+                    <span role="alert" className="text-[11px] text-destructive">
+                      {fileError}
+                    </span>
+                  )}
                 </AIChatComposerHeader>
               )}
 
@@ -336,13 +341,17 @@ export function ChatComposer({
                     side="top"
                     className="w-56!"
                   >
-                    <DropdownMenuItem
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <PaperclipIcon />
-                      Add files or photos
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
+                    {projectId && (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <PaperclipIcon />
+                          Add files or photos
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
                         <ScrollIcon />
@@ -567,7 +576,7 @@ export function ChatComposer({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/*,.pdf,.txt,.md,.json,.ts,.tsx,.js,.jsx,.css,.html,.svg"
+                accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.ts,.tsx,.js,.jsx,.css,.html,.yml,.yaml,.toml,.xml,.sql,.py,.go,.rs,.java,.php,.rb,.sh,.c,.h,.cpp,.cs,.patch,.diff"
                 className="hidden"
                 onChange={(event) => {
                   if (event.target.files) addFiles(event.target.files);

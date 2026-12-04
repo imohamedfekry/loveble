@@ -13,6 +13,7 @@ import {
 } from "@/components/beautiful-ui/primitives/LoadingState";
 import { ToolCalls } from "@/components/beautiful-ui/primitives/tool-calls";
 import { ChatComposer } from "@/components/layout/chat/composer/ChatComposer";
+import type { ComposerSendPayload } from "@/components/layout/chat/composer/types";
 import { API_BASE_URL } from "@/lib/api/api-fetch";
 import { socket } from "@/lib/socket/socket";
 import {
@@ -720,12 +721,18 @@ export function ChatPanel({
   ]);
 
   const handleSend = useCallback(
-    (payload: { text: string; files?: File[] }) => {
+    async (payload: ComposerSendPayload) => {
       const typed = payload.text.trim();
+      const attachments = payload.attachments ?? [];
       const contextItems = useChatContextStore
         .getState()
         .items.filter((item) => item.projectId === projectId);
-      if ((!typed && contextItems.length === 0) || sendingRef.current) return;
+      if (
+        (!typed && contextItems.length === 0 && attachments.length === 0) ||
+        sendingRef.current
+      ) {
+        return;
+      }
 
       setSendingState(true);
       // Sending is an explicit intent to see the newest output.
@@ -735,54 +742,60 @@ export function ChatPanel({
       lastProgressKeyRef.current = "";
       toolRunningSinceRef.current = 0;
 
-      void (async () => {
-        try {
-          const content = `${typed}${formatMentions(contextItems)}`.trim();
-          if (!content) {
-            setSendingState(false);
-            return;
-          }
-
-          let convId = conversationIdRef.current;
-          if (!convId) {
-            const result = await sendFirstMessage(projectId, content);
-            const conv = result?.conversation;
-            if (!conv?.id) throw new Error("Failed to create conversation");
-            convId = BigInt(conv.id);
-            conversationIdRef.current = convId;
-            onConversationCreated({
-              id: String(convId),
-              title: conv.title ?? null,
-            });
-            onActiveConversationChange(convId);
-          } else {
-            await sendMessageToConversation(convId, content);
-          }
-
-          if (contextItems.length > 0) {
-            useChatContextStore.getState().clearProject(projectId);
-          }
-
-          turnRef.current = { convId };
-          sendGenRef.current = generationRef.current;
-
-          setMessages([]);
-          void sendMessage(
-            { text: content },
-            {
-              body: {
-                conversationId: String(convId),
-                message: content,
-                projectId,
-                mode,
-              },
-            },
-          );
-        } catch (error) {
-          console.error("[ChatPanel] failed to persist user message:", error);
+      try {
+        const content = `${typed}${formatMentions(contextItems)}`.trim();
+        if (!content && attachments.length === 0) {
           setSendingState(false);
+          return;
         }
-      })();
+
+        let convId = conversationIdRef.current;
+        if (!convId) {
+          const result = await sendFirstMessage(
+            projectId,
+            content,
+            attachments,
+          );
+          const conv = result?.conversation;
+          if (!conv?.id) throw new Error("Failed to create conversation");
+          convId = BigInt(conv.id);
+          conversationIdRef.current = convId;
+          onConversationCreated({
+            id: String(convId),
+            title: conv.title ?? null,
+          });
+          onActiveConversationChange(convId);
+        } else {
+          await sendMessageToConversation(convId, content, attachments);
+        }
+
+        if (contextItems.length > 0) {
+          useChatContextStore.getState().clearProject(projectId);
+        }
+
+        turnRef.current = { convId };
+        sendGenRef.current = generationRef.current;
+
+        setMessages([]);
+        void sendMessage(
+          { text: content },
+          {
+            body: {
+              conversationId: String(convId),
+              message: content,
+              projectId,
+              mode,
+            },
+          },
+        );
+      } catch (error) {
+        // Rethrow so the composer keeps the draft and the attachment pills;
+        // losing what the user typed because the request failed is worse than
+        // showing the error twice.
+        console.error("[ChatPanel] failed to persist user message:", error);
+        setSendingState(false);
+        throw error;
+      }
     },
     [
       onActiveConversationChange,
@@ -838,7 +851,7 @@ export function ChatPanel({
   const handleQuickReply = useCallback(
     (text: string) => {
       if (sendingRef.current) return;
-      handleSend({ text });
+      void handleSend({ text, attachments: [] }).catch(() => undefined);
     },
     [handleSend],
   );

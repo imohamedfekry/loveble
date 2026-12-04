@@ -1,7 +1,10 @@
 "use client";
 
 import { ChatComposer } from "@/components/layout/chat/composer/ChatComposer";
-import type { ComposerVariant } from "@/components/layout/chat/composer/types";
+import type {
+    ComposerSendPayload,
+    ComposerVariant,
+} from "@/components/layout/chat/composer/types";
 
 export function ConversationComposer({
     projectId,
@@ -17,7 +20,7 @@ export function ConversationComposer({
     variant?: ComposerVariant;
     value: string;
     onChange: (value: string) => void;
-    onSend?: (payload: { text: string; files: File[] }) => void;
+    onSend?: (payload: ComposerSendPayload) => void | Promise<void>;
     onStop?: () => void;
     sending?: boolean;
     className?: string;
@@ -31,6 +34,7 @@ export function ConversationComposer({
                 onSend={onSend}
                 onStop={onStop}
                 sending={sending}
+                projectId={projectId}
             />
         </div>
     );

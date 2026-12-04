@@ -11,6 +11,12 @@ import {
 
 import { DEFAULT_EFFORT, MODELS, SOURCES } from "./composer-data";
 import { fileMention } from "@/lib/chat-context";
+import {
+  confirmChatUpload,
+  presignChatUpload,
+  uploadFileToS3,
+} from "@/lib/api/apis/storage";
+import { ApiError } from "@/lib/api/api-fetch";
 import { useChatContextStore } from "@/store/chat-context.store";
 import { useFilesStore } from "@/store/file.store";
 import type { ProjectFileType } from "@/lib/api/apis/files/types";
@@ -19,9 +25,13 @@ import type {
   ComposerMenuType,
   ComposerModel,
   ComposerRow,
+  ComposerSendPayload,
 } from "./types";
 
 const EMPTY_FILES: ProjectFileType[] = [];
+
+/** Mirrors the backend limit; the server rejects anything larger anyway. */
+const MAX_ATTACHMENTS = 5;
 
 type SpeechRecognitionType = {
   continuous: boolean;
@@ -64,7 +74,15 @@ function createAttachment(file: File): ComposerAttachment {
     previewUrl: file.type.startsWith("image/")
       ? URL.createObjectURL(file)
       : undefined,
+    status: "uploading",
+    progress: 0,
   };
+}
+
+function uploadErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return "Upload failed. Please try again.";
 }
 
 function parseToken(draft: string) {
@@ -119,7 +137,7 @@ export function useChatComposer({
 }: {
   value: string;
   onChange: (value: string) => void;
-  onSend?: (payload: { text: string; files: File[] }) => void;
+  onSend?: (payload: ComposerSendPayload) => void | Promise<void>;
   mentionCount?: number;
   projectId?: string;
 }) {
@@ -128,10 +146,25 @@ export function useChatComposer({
   const [model, setModel] = useState(MODELS[1]);
   const [effort, setEffort] = useState(DEFAULT_EFFORT);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [listening, setListening] = useState(false);
+
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const uploadsRef = useRef(new Map<string, Promise<void>>());
+  const fileErrorTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (fileErrorTimerRef.current !== null) {
+        window.clearTimeout(fileErrorTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const recognitionRef = useRef<SpeechRecognitionType | null>(null);
   const isListeningRef = useRef(false);
@@ -215,6 +248,7 @@ export function useChatComposer({
 
     if (menu === "at") {
       return SOURCES
+        .filter((source) => projectId || !source.attach)
         .filter((source) => source.name.toLowerCase().includes(query))
         .map((source) => ({
           key: source.key,
@@ -224,7 +258,7 @@ export function useChatComposer({
     }
 
     return [];
-  }, [menu, query, fileRows]);
+  }, [menu, projectId, query, fileRows]);
 
   const canSend =
     value.trim().length > 0 ||
@@ -243,20 +277,107 @@ export function useChatComposer({
     inputRef.current?.focus();
   }, []);
 
-  const addFiles = useCallback((files: FileList | File[]) => {
-    const next = Array.from(files).map(createAttachment);
+  const flashFileError = useCallback((message: string) => {
+    setFileError(message);
 
-    if (!next.length) return;
-
-    setAttachments((current) => {
-      const existing = new Set(current.map((item) => item.id));
-
-      return [
-        ...current,
-        ...next.filter((item) => !existing.has(item.id)),
-      ];
-    });
+    if (fileErrorTimerRef.current !== null) {
+      window.clearTimeout(fileErrorTimerRef.current);
+    }
+    fileErrorTimerRef.current = window.setTimeout(() => {
+      fileErrorTimerRef.current = null;
+      setFileError(null);
+    }, 4000);
   }, []);
+
+  const updateAttachment = useCallback(
+    (id: string, patch: Partial<ComposerAttachment>) => {
+      setAttachments((current) =>
+        current.map((item) =>
+          item.id === id ? { ...item, ...patch } : item,
+        ),
+      );
+    },
+    [],
+  );
+
+  /**
+   * Presign → direct upload → confirm. Runs as soon as the file is picked, so
+   * pressing send never waits on the network and a failure is visible while
+   * the user is still typing.
+   */
+  const startUpload = useCallback(
+    (attachment: ComposerAttachment) => {
+      const { id, file } = attachment;
+
+      const task = (async () => {
+        try {
+          const ticket = await presignChatUpload({
+            name: file.name,
+            size: file.size,
+          });
+          await uploadFileToS3(ticket.data, file, (progress) =>
+            updateAttachment(id, { progress }),
+          );
+          const confirmed = await confirmChatUpload(ticket.data.key);
+
+          updateAttachment(id, {
+            status: "uploaded",
+            progress: 100,
+            key: confirmed.data.key,
+          });
+        } catch (error) {
+          updateAttachment(id, {
+            status: "error",
+            error: uploadErrorMessage(error),
+          });
+        } finally {
+          uploadsRef.current.delete(id);
+        }
+      })();
+
+      uploadsRef.current.set(id, task);
+      return task;
+    },
+    [updateAttachment],
+  );
+
+  const addFiles = useCallback(
+    (files: FileList | File[]) => {
+      // Attachments belong to a project conversation; the standalone dashboard
+      // composer has nothing to attach them to.
+      if (!projectId) return;
+
+      const incoming = Array.from(files);
+      if (!incoming.length) return;
+
+      const room = MAX_ATTACHMENTS - attachmentsRef.current.length;
+      if (room <= 0) {
+        flashFileError(
+          `You can attach up to ${MAX_ATTACHMENTS} files per message.`,
+        );
+        return;
+      }
+      if (incoming.length > room) {
+        flashFileError(
+          `Only ${MAX_ATTACHMENTS} files can be attached per message.`,
+        );
+      }
+
+      const existing = new Set(
+        attachmentsRef.current.map((item) => item.id),
+      );
+      const next = incoming
+        .slice(0, room)
+        .map(createAttachment)
+        .filter((item) => !existing.has(item.id));
+
+      if (!next.length) return;
+
+      setAttachments((current) => [...current, ...next]);
+      next.forEach((attachment) => void startUpload(attachment));
+    },
+    [flashFileError, projectId, startUpload],
+  );
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((current) => {
@@ -269,6 +390,24 @@ export function useChatComposer({
       return current.filter((item) => item.id !== id);
     });
   }, []);
+
+  const retryAttachment = useCallback(
+    (id: string) => {
+      const target = attachmentsRef.current.find((item) => item.id === id);
+      if (!target || uploadsRef.current.has(id)) return;
+
+      const next: ComposerAttachment = {
+        ...target,
+        status: "uploading",
+        progress: 0,
+        error: undefined,
+      };
+
+      updateAttachment(id, next);
+      void startUpload(next);
+    },
+    [startUpload, updateAttachment],
+  );
 
   const rebaseSession = useCallback(() => {
     const recognition = recognitionRef.current;
@@ -292,16 +431,39 @@ export function useChatComposer({
     [onChange, rebaseSession],
   );
 
-  const send = useCallback(() => {
+  const send = useCallback(async () => {
     if (!canSend) return;
 
-    onSend?.({
-      text: value.trim(),
-      files: attachments.map((item) => item.file),
-    });
+    // Attachments are uploaded on pick; wait out the tail instead of blocking
+    // the button, so a small file never makes the composer feel stuck.
+    const pending = [...uploadsRef.current.values()];
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
+    }
 
-    setAttachments((current) => {
-      current.forEach((item) => {
+    const current = attachmentsRef.current;
+    if (current.some((item) => item.status === "error")) {
+      flashFileError("Remove or retry the failed attachments before sending.");
+      return;
+    }
+    if (current.some((item) => item.status !== "uploaded")) return;
+
+    try {
+      await onSend?.({
+        text: value.trim(),
+        attachments: current.map((item) => ({
+          key: item.key!,
+          name: item.file.name,
+        })),
+      });
+    } catch {
+      // The send failed (network or API): keep the text and the pills so
+      // nothing the user typed is lost.
+      return;
+    }
+
+    setAttachments((list) => {
+      list.forEach((item) => {
         if (item.previewUrl) {
           URL.revokeObjectURL(item.previewUrl);
         }
@@ -311,7 +473,13 @@ export function useChatComposer({
     });
 
     applyExternalChange("");
-  }, [applyExternalChange, attachments, canSend, onSend, value]);
+  }, [
+    applyExternalChange,
+    canSend,
+    flashFileError,
+    onSend,
+    value,
+  ]);
 
   const pick = useCallback(
     (row: ComposerRow) => {
@@ -681,6 +849,8 @@ export function useChatComposer({
     attachments,
     addFiles,
     removeAttachment,
+    retryAttachment,
+    fileError,
 
     connected,
     setConnected,

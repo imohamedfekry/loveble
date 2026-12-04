@@ -191,7 +191,7 @@ export function ComposerBump({
     <div className={className} style={{ paddingTop: BUMP_H }}>
       <div
         ref={boxRef}
-        className="relative isolate [&>*]:border-transparent! [&>*]:bg-transparent! [&>*]:shadow-none! [&>*]:ring-0!"
+        className="relative isolate *:border-transparent! *:bg-transparent! *:shadow-none! *:ring-0!"
       >
         {size && (
           <svg

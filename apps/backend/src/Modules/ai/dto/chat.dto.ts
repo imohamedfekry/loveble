@@ -1,10 +1,15 @@
 import * as v from 'valibot';
 
 export const ChatRequestSchema = v.object({
-  message: v.pipe(
-    v.string('message must be a string'),
-    v.trim(),
-    v.minLength(1, 'message must not be empty'),
+  // Empty is legal: the turn may consist of attachments only. The controller
+  // rejects a request where both the text and the attachments are empty.
+  message: v.optional(
+    v.pipe(
+      v.string('message must be a string'),
+      v.trim(),
+      v.maxLength(20_000, 'message cannot exceed 20000 characters'),
+    ),
+    '',
   ),
   mode: v.optional(v.picklist(['plan', 'build']), 'build'),
   conversationId: v.pipe(

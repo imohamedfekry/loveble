@@ -1,9 +1,13 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
 import { FileIcon, FolderIcon } from "@react-symbols/icons/utils";
 
 import { cn } from "@loveble/utils";
 
+import { chatAttachmentUrls } from "@/lib/api/apis/storage";
 import { MENTION_PATTERN } from "@/lib/chat-context";
 import { Message } from "@/store/messages.store";
 
@@ -11,6 +15,14 @@ interface UserMessageProps {
   message: Message;
   onOpenPath?: (path: string) => void;
 }
+
+type MessageFilePart = {
+  type: "file";
+  key: string;
+  name: string;
+  mediaType?: string;
+  kind?: "image" | "text" | "document";
+};
 
 function parseMentions(content: string) {
   const mentions = Array.from(content.matchAll(MENTION_PATTERN)).map(
@@ -31,9 +43,100 @@ function mentionMeta(token: string) {
   return { isFolder, name, path };
 }
 
+/** File parts are written by the server; anything else is ignored here. */
+function fileParts(parts?: unknown[]): MessageFilePart[] {
+  if (!Array.isArray(parts)) return [];
+
+  return parts.filter((part): part is MessageFilePart => {
+    if (!part || typeof part !== "object") return false;
+    const candidate = part as Partial<MessageFilePart>;
+    return (
+      candidate.type === "file" &&
+      typeof candidate.key === "string" &&
+      typeof candidate.name === "string"
+    );
+  });
+}
+
+function MessageAttachments({
+  files,
+  className,
+}: {
+  files: MessageFilePart[];
+  className?: string;
+}) {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const imageKeys = files
+    .filter((file) => file.kind === "image")
+    .map((file) => file.key);
+  const imageKeySignature = imageKeys.join("|");
+
+  // The bucket is private, so images need short-lived signed URLs. They are
+  // fetched once per message; text and document files render as plain pills.
+  useEffect(() => {
+    if (imageKeys.length === 0) return;
+
+    let cancelled = false;
+    void chatAttachmentUrls(imageKeys)
+      .then((next) => {
+        if (!cancelled) setUrls(next);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keys are the id
+  }, [imageKeySignature]);
+
+  return (
+    <div className={cn("flex flex-wrap gap-1.5", className)}>
+      {files.map((file) => {
+        const preview = file.kind === "image" ? urls[file.key] : undefined;
+
+        if (preview) {
+          return (
+            <a
+              key={file.key}
+              href={preview}
+              target="_blank"
+              rel="noreferrer"
+              title={file.name}
+              className="block overflow-hidden rounded-lg border border-primary-foreground/20"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URL */}
+              <img
+                src={preview}
+                alt={file.name}
+                className="h-24 w-auto max-w-[180px] object-cover"
+              />
+            </a>
+          );
+        }
+
+        return (
+          <span
+            key={file.key}
+            title={file.name}
+            className="inline-flex max-w-52 items-center gap-1.5 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-[11.5px]"
+          >
+            <FileIcon
+              fileName={file.name}
+              autoAssign
+              className="size-3.5 shrink-0"
+            />
+            <span className="truncate">{file.name}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export function UserMessage({ message, onOpenPath }: UserMessageProps) {
-  const raw = message.content?.trim();
-  if (!raw) return null;
+  const raw = message.content?.trim() ?? "";
+  const files = fileParts(message.parts);
+  if (!raw && files.length === 0) return null;
 
   const { mentions, text } = parseMentions(raw);
 
@@ -53,8 +156,17 @@ export function UserMessage({ message, onOpenPath }: UserMessageProps) {
           </Streamdown>
         )}
 
+        {files.length > 0 && (
+          <MessageAttachments files={files} className={cn(text && "mt-2")} />
+        )}
+
         {mentions.length > 0 && (
-          <div className={cn("flex flex-wrap gap-1.5", text && "mt-2")}>
+          <div
+            className={cn(
+              "flex flex-wrap gap-1.5",
+              (text || files.length > 0) && "mt-2",
+            )}
+          >
             {mentions.map((mention, index) => {
               const { isFolder, name, path } = mentionMeta(mention);
               const openable = Boolean(onOpenPath) && !isFolder;

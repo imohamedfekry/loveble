@@ -1,6 +1,7 @@
 "use client";
 
 import { ChatComposer } from "./composer/ChatComposer";
+import type { ComposerSendPayload } from "./composer/types";
 
 export function ChatBox({
   value = "",
@@ -10,10 +11,7 @@ export function ChatBox({
 }: {
   value?: string;
   onChange?: (value: string) => void;
-  onSend?: (payload: {
-    text: string;
-    files: File[];
-  }) => void;
+  onSend?: (payload: ComposerSendPayload) => void | Promise<void>;
   sending?: boolean;
 }) {
   return (

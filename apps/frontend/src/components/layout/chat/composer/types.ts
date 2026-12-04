@@ -1,3 +1,4 @@
+import type { ChatAttachmentRef } from "@/lib/api/apis/storage";
 import type { FileType } from "@/lib/api/apis/files/types";
 
 export type ComposerVariant = "Rounded" | "Pill";
@@ -37,13 +38,26 @@ export type ComposerRow = {
   fileType?: FileType;
 };
 
+/**
+ * A picked file plus its upload lifecycle. The file is sent to the bucket as
+ * soon as it is picked, so by the time the user presses send the only thing
+ * left is the key.
+ */
+export type ComposerAttachmentStatus = "uploading" | "uploaded" | "error";
+
 export type ComposerAttachment = {
   id: string;
   file: File;
+  /** Local object URL for image previews; never leaves the browser. */
   previewUrl?: string;
+  status: ComposerAttachmentStatus;
+  /** 0–100, from XHR upload progress. */
+  progress: number;
+  key?: string;
+  error?: string;
 };
 
 export type ComposerSendPayload = {
   text: string;
-  files: File[];
+  attachments: ChatAttachmentRef[];
 };

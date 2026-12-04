@@ -29,39 +29,54 @@ services:
       - searxng-data:/etc/searxng
     restart: unless-stopped
 
-  minio:
-    image: minio/minio
-    command: server /data --console-address ":9001"
-    ports:
-      - "19000:9000"
-      - "19001:9001"
-    environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
-    volumes:
-      - minio_data:/data
-    restart: unless-stopped
-
-  minio-init:
-    image: minio/mc
-    depends_on:
-      - minio
-    restart: "no"
-    entrypoint: >
-      /bin/sh -c "
-      until mc alias set local http://minio:9000 admin admin123456; do
-        echo 'Waiting for MinIO...';
-        sleep 2;
-      done;
-
-      mc mb --ignore-existing local/squadra;
-      mc version enable local/squadra;
-
-      mc mb --ignore-existing local/walgit;
-      mc version enable local/walgit;
-
-      echo 'MinIO buckets initialized successfully.';
-      "
+  # minio:
+  #   image: minio/minio
+  #   command: server /data --console-address ":9001"
+  #   ports:
+  #     - "19000:9000"
+  #     - "19001:9001"
+  #   environment:
+  #     MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+  #     MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+  #   volumes:
+  #     - minio_data:/data
+  #   restart: unless-stopped
+  #
+  # minio-init:
+  #   image: minio/mc
+  #   depends_on:
+  #     - minio
+  #   restart: "no"
+  #   entrypoint: >
+  #     /bin/sh -c "
+  #     until mc alias set local http://minio:9000 admin admin123456; do
+  #       echo 'Waiting for MinIO...';
+  #       sleep 2;
+  #     done;
+  #
+  #     mc mb --ignore-existing local/loveble;
+  #     mc version enable local/loveble;
+  #
+  #     cat > /tmp/cors.json <<'EOF'
+  #     {
+  #       "CORSRules": [
+  #         {
+  #           "AllowedOrigins": ["http://localhost:3000", "https://loveble.app"],
+  #           "AllowedMethods": ["GET", "PUT", "POST", "HEAD", "DELETE"],
+  #           "AllowedHeaders": ["*"],
+  #           "ExposeHeaders": ["ETag"],
+  #           "MaxAgeSeconds": 3600
+  #         }
+  #       ]
+  #     }
+  #     EOF
+  #     mc cors set local/loveble /tmp/cors.json;
+  #
+  #     mc mb --ignore-existing local/walgit;
+  #     mc version enable local/walgit;
+  #
+  #     echo 'MinIO buckets initialized successfully.';
+  #     "
 
   # walgit:
     build:
@@ -107,6 +122,6 @@ services:
     restart: unless-stopped
 volumes:
   searxng-data:
-  minio_data:
+  # minio_data:
   # walgit-cache:
   bifrost-data:

@@ -6,6 +6,7 @@ import { createProject } from "@/lib/api/apis/projects";
 import { useProjectsStore } from "@/store/project.store";
 import NoiseBackground from "./NoiseBackground";
 import { PulseBackground } from "./PulseBackground";
+import type { ComposerSendPayload } from "./chat/composer/types";
 
 const CREATE_ERROR = "Could not create the project. Please try again.";
 
@@ -25,7 +26,7 @@ export const Dashboard = () => {
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
 
-  async function handleSend(payload: { text: string; files: File[] }) {
+  async function handleSend(payload: ComposerSendPayload) {
     if (isSubmitting) return;
     setError(null);
 
