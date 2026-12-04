@@ -1,16 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, Loader2, RotateCcw, X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import { FileIcon } from "@react-symbols/icons/utils";
 
 import { cn } from "@loveble/utils";
 
+import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { isImageFile } from "./composer-files";
 import type { ComposerAttachment, ComposerVariant } from "./types";
 
-/** Chip sitting on top of a preview; white so it reads on any image. */
-const imageButtonClass = cn(
+/** Chip sitting on top of a tile; white so it reads on any image. */
+const tileButtonClass = cn(
   "flex size-4 items-center justify-center rounded-full",
   "bg-white/90 text-neutral-900 shadow-sm",
   "transition-[background-color,scale] duration-(--duration-quick) ease-(--ease-smooth-out) motion-reduce:transition-none",
@@ -18,27 +20,23 @@ const imageButtonClass = cn(
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
 );
 
-/** Inline control inside a file pill; inherits the pill's text colour. */
-const pillButtonClass = cn(
-  "-m-0.5 flex size-4 shrink-0 items-center justify-center rounded",
-  "transition-[background-color,color,scale] duration-(--duration-quick) ease-(--ease-smooth-out) motion-reduce:transition-none",
-  "active:scale-[0.94]",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-);
-
 /**
- * The bar that reports an upload. Its width follows `progress`, and the
- * transition smooths the coarse steps the browser reports so it glides instead
- * of jumping between events. `tone` picks a treatment that survives both the
- * photo overlay and the pill background.
+ * Progress drawn as a ring around the tile, the way a story ring fills: the
+ * brand colour sweeps clockwise from the top while the rest stays as a track.
+ * Two mask layers keep the paint to the 2px border area only.
  */
-function UploadBar({
+function UploadRing({
   progress,
   tone,
 }: {
   progress: number;
   tone: "media" | "inline";
 }) {
+  const track =
+    tone === "media"
+      ? "rgba(255, 255, 255, 0.32)"
+      : "color-mix(in oklab, var(--foreground) 14%, transparent)";
+
   return (
     <div
       role="progressbar"
@@ -46,21 +44,18 @@ function UploadBar({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={progress}
-      className={cn(
-        "absolute overflow-hidden rounded-full",
-        tone === "media"
-          ? "inset-x-1.5 bottom-1.5 h-1 bg-white/30"
-          : "inset-x-1.5 bottom-[3px] h-[3px] bg-foreground/10",
-      )}
-    >
-      <div
-        className={cn(
-          "h-full rounded-full transition-[width] duration-200 ease-(--ease-smooth-out) motion-reduce:transition-none",
-          tone === "media" ? "bg-white" : "bg-primary",
-        )}
-        style={{ width: `${progress}%` }}
-      />
-    </div>
+      className="pointer-events-none absolute inset-0 rounded-[inherit]"
+      style={{
+        padding: 2,
+        background: `conic-gradient(var(--primary) ${progress}%, ${track} 0)`,
+        WebkitMaskImage: "linear-gradient(#000 0 0), linear-gradient(#000 0 0)",
+        WebkitMaskClip: "content-box, border-box",
+        WebkitMaskComposite: "xor",
+        maskImage: "linear-gradient(#000 0 0), linear-gradient(#000 0 0)",
+        maskClip: "content-box, border-box",
+        maskComposite: "exclude",
+      }}
+    />
   );
 }
 
@@ -76,42 +71,45 @@ export function ComposerAttachments({
   onRetry: (id: string) => void;
 }) {
   const reduce = useReducedMotion();
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   if (attachments.length === 0) return null;
 
   const pill = variant === "Pill";
+  // Only a photo that finished uploading can be opened, and only while it is
+  // still in the list — removing it closes the preview by itself.
+  const previewed = attachments.find(
+    (item) => item.id === previewId && item.previewUrl,
+  );
+
+  const overlayMotion = {
+    initial: reduce ? false : { opacity: 0 },
+    animate: { opacity: 1 },
+    exit: reduce ? undefined : { opacity: 0 },
+    transition: { duration: reduce ? 0 : 0.15 },
+  };
 
   return (
-    <div className={cn("flex flex-wrap gap-1.5", pill ? "px-1" : "px-0.5")}>
-      <AnimatePresence initial={false}>
-        {attachments.map((attachment) => {
-          const uploading = attachment.status === "uploading";
-          const failed = attachment.status === "error";
-          const isImage = isImageFile(attachment.file);
+    <>
+      <div className={cn("flex flex-wrap gap-1.5", pill ? "px-1" : "px-0.5")}>
+        <AnimatePresence initial={false}>
+          {attachments.map((attachment) => {
+            const uploading = attachment.status === "uploading";
+            const failed = attachment.status === "error";
+            const uploaded = attachment.status === "uploaded";
+            const isImage = isImageFile(attachment.file);
+            const showImage = isImage && Boolean(attachment.previewUrl);
 
-          const motionProps = {
-            initial: reduce ? false : { opacity: 0, scale: 0.92 },
-            animate: { opacity: 1, scale: 1 },
-            exit: reduce ? undefined : { opacity: 0, scale: 0.92 },
-            transition: {
-              duration: reduce ? 0 : 0.15,
-              ease: [0.22, 1, 0.36, 1] as const,
-            },
-          };
+            const motionProps = {
+              initial: reduce ? false : { opacity: 0, scale: 0.92 },
+              animate: { opacity: 1, scale: 1 },
+              exit: reduce ? undefined : { opacity: 0, scale: 0.92 },
+              transition: {
+                duration: reduce ? 0 : 0.15,
+                ease: [0.22, 1, 0.36, 1] as const,
+              },
+            };
 
-          // Upload → uploaded is the moment the user is waiting for, so the
-          // overlay cross-fades instead of vanishing between two frames.
-          const overlayMotion = {
-            initial: reduce ? false : { opacity: 0 },
-            animate: { opacity: 1 },
-            exit: reduce ? undefined : { opacity: 0 },
-            transition: { duration: reduce ? 0 : 0.15 },
-          };
-
-          // The object URL exists the moment the file is picked, so the preview
-          // is rendered immediately and the upload progress sits on top of it
-          // instead of replacing it with a spinner + filename.
-          if (isImage && attachment.previewUrl) {
             return (
               <motion.div
                 key={attachment.id}
@@ -120,33 +118,64 @@ export function ComposerAttachments({
                 aria-busy={uploading || undefined}
                 className={cn(
                   "group relative h-16 w-24 shrink-0 overflow-hidden border",
-                  "bg-foreground/[0.05] ring-1 ring-inset ring-foreground/10",
+                  "bg-foreground/[0.05] text-foreground",
                   pill ? "rounded-xl" : "rounded-lg",
                   failed ? "border-destructive/50" : "border-border",
                 )}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element -- local object URL */}
-                <img
-                  src={attachment.previewUrl}
-                  alt={attachment.file.name}
-                  className="h-full w-full object-cover"
-                />
+                {showImage ? (
+                  // The object URL exists the moment the file is picked, so the
+                  // preview is there before a single byte is uploaded.
+                  // eslint-disable-next-line @next/next/no-img-element -- local object URL
+                  <img
+                    src={attachment.previewUrl}
+                    alt={attachment.file.name}
+                    className={cn(
+                      "absolute inset-0 h-full w-full object-cover",
+                      uploaded &&
+                        "transition-transform duration-(--duration-fast) ease-(--ease-smooth-out) motion-reduce:transition-none group-hover:scale-[1.04]",
+                    )}
+                  />
+                ) : (
+                  <div
+                    className={cn(
+                      "flex h-full w-full flex-col items-center justify-center gap-1 px-1.5",
+                      // The failure overlay carries its own text; keeping the
+                      // filename underneath would show through it.
+                      failed && "opacity-0",
+                    )}
+                  >
+                    <FileIcon
+                      fileName={attachment.file.name}
+                      autoAssign
+                      className="size-5 shrink-0"
+                    />
+                    <span className="w-full truncate text-center text-[10px] leading-tight">
+                      {attachment.file.name}
+                    </span>
+                  </div>
+                )}
+
+                {uploading && (
+                  <>
+                    <UploadRing
+                      progress={attachment.progress}
+                      tone={showImage ? "media" : "inline"}
+                    />
+                    <span
+                      className={cn(
+                        "pointer-events-none absolute left-1.5 top-1 text-[10px] font-semibold tabular-nums",
+                        showImage
+                          ? "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]"
+                          : "text-primary",
+                      )}
+                    >
+                      {attachment.progress}%
+                    </span>
+                  </>
+                )}
 
                 <AnimatePresence initial={false}>
-                  {uploading && (
-                    <motion.div
-                      key="uploading"
-                      {...overlayMotion}
-                      className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/45 backdrop-blur-[1px]"
-                    >
-                      <Loader2 className="size-4 animate-spin text-white motion-reduce:hidden" />
-                      <span className="text-[10px] font-medium tabular-nums text-white">
-                        {attachment.progress}%
-                      </span>
-                      <UploadBar progress={attachment.progress} tone="media" />
-                    </motion.div>
-                  )}
-
                   {failed && (
                     <motion.div
                       key="failed"
@@ -173,87 +202,41 @@ export function ComposerAttachments({
                   )}
                 </AnimatePresence>
 
+                {uploaded && showImage && (
+                  <button
+                    type="button"
+                    aria-label={`Preview ${attachment.file.name}`}
+                    onClick={() => setPreviewId(attachment.id)}
+                    className="absolute inset-0 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+                  >
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-[background-color,opacity] duration-(--duration-quick) ease-(--ease-smooth-out) motion-reduce:transition-none group-hover:bg-black/25 group-hover:opacity-100">
+                      <Maximize2 className="size-4 text-white" />
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   aria-label={`Remove ${attachment.file.name}`}
                   onClick={() => onRemove(attachment.id)}
-                  className={cn(imageButtonClass, "absolute right-1 top-1")}
+                  className={cn(tileButtonClass, "absolute right-1 top-1 z-10")}
                 >
                   <X className="h-2.5 w-2.5" />
                 </button>
               </motion.div>
             );
-          }
+          })}
+        </AnimatePresence>
+      </div>
 
-          return (
-            <motion.div
-              key={attachment.id}
-              {...motionProps}
-              title={attachment.error}
-              aria-busy={uploading || undefined}
-              className={cn(
-                "group relative flex items-center gap-1.5 overflow-hidden",
-                "bg-foreground/[0.05] border border-border px-1.5 py-1",
-                "text-[11.5px] text-foreground",
-                failed &&
-                  "border-destructive/40 bg-destructive/[0.06] text-destructive",
-                pill ? "rounded-full" : "rounded-lg",
-                uploading && "pb-1.5",
-              )}
-            >
-              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                {uploading ? (
-                  <Loader2 className="size-3 animate-spin text-muted-foreground motion-reduce:hidden" />
-                ) : failed ? (
-                  <AlertCircle className="size-3.5 shrink-0" />
-                ) : (
-                  <FileIcon
-                    fileName={attachment.file.name}
-                    autoAssign
-                    className="size-3.5 shrink-0"
-                  />
-                )}
-              </span>
-
-              <span className="max-w-36 truncate">{attachment.file.name}</span>
-
-              {uploading && (
-                <span className="tabular-nums text-[10.5px] text-muted-foreground">
-                  {attachment.progress}%
-                </span>
-              )}
-
-              {failed && (
-                <button
-                  type="button"
-                  aria-label={`Retry ${attachment.file.name}`}
-                  onClick={() => onRetry(attachment.id)}
-                  className={cn(
-                    pillButtonClass,
-                    "text-destructive/80 hover:bg-destructive/10 hover:text-destructive",
-                  )}
-                >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                aria-label={`Remove ${attachment.file.name}`}
-                onClick={() => onRemove(attachment.id)}
-                className={cn(
-                  pillButtonClass,
-                  "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
-                )}
-              >
-                <X className="h-2.5 w-2.5" />
-              </button>
-
-              {uploading && <UploadBar progress={attachment.progress} tone="inline" />}
-            </motion.div>
-          );
-        })}
-      </AnimatePresence>
-    </div>
+      <ImageLightbox
+        open={Boolean(previewed)}
+        src={previewed?.previewUrl ?? ""}
+        name={previewed?.file.name ?? ""}
+        onOpenChange={(open) => {
+          if (!open) setPreviewId(null);
+        }}
+      />
+    </>
   );
 }

@@ -8,6 +8,7 @@ import { FileIcon, FolderIcon } from "@react-symbols/icons/utils";
 import { cn } from "@loveble/utils";
 
 import { chatAttachmentUrls } from "@/lib/api/apis/storage";
+import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { MENTION_PATTERN } from "@/lib/chat-context";
 import { Message } from "@/store/messages.store";
 
@@ -66,6 +67,9 @@ function MessageAttachments({
   className?: string;
 }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [preview, setPreview] = useState<{ src: string; name: string } | null>(
+    null,
+  );
   const imageKeys = files
     .filter((file) => file.kind === "image")
     .map((file) => file.key);
@@ -90,46 +94,56 @@ function MessageAttachments({
   }, [imageKeySignature]);
 
   return (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
-      {files.map((file) => {
-        const preview = file.kind === "image" ? urls[file.key] : undefined;
+    <>
+      <div className={cn("flex flex-wrap gap-1.5", className)}>
+        {files.map((file) => {
+          const previewUrl = file.kind === "image" ? urls[file.key] : undefined;
 
-        if (preview) {
+          if (previewUrl) {
+            return (
+              <button
+                key={file.key}
+                type="button"
+                onClick={() => setPreview({ src: previewUrl, name: file.name })}
+                title={file.name}
+                className="block cursor-zoom-in overflow-hidden rounded-lg border border-primary-foreground/20 transition-opacity duration-(--duration-quick) ease-(--ease-smooth-out) motion-reduce:transition-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/70"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URL */}
+                <img
+                  src={previewUrl}
+                  alt={file.name}
+                  className="h-24 w-auto max-w-[180px] object-cover"
+                />
+              </button>
+            );
+          }
+
           return (
-            <a
+            <span
               key={file.key}
-              href={preview}
-              target="_blank"
-              rel="noreferrer"
               title={file.name}
-              className="block overflow-hidden rounded-lg border border-primary-foreground/20"
+              className="inline-flex max-w-52 items-center gap-1.5 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-[11.5px]"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URL */}
-              <img
-                src={preview}
-                alt={file.name}
-                className="h-24 w-auto max-w-[180px] object-cover"
+              <FileIcon
+                fileName={file.name}
+                autoAssign
+                className="size-3.5 shrink-0"
               />
-            </a>
+              <span className="truncate">{file.name}</span>
+            </span>
           );
-        }
+        })}
+      </div>
 
-        return (
-          <span
-            key={file.key}
-            title={file.name}
-            className="inline-flex max-w-52 items-center gap-1.5 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-[11.5px]"
-          >
-            <FileIcon
-              fileName={file.name}
-              autoAssign
-              className="size-3.5 shrink-0"
-            />
-            <span className="truncate">{file.name}</span>
-          </span>
-        );
-      })}
-    </div>
+      <ImageLightbox
+        open={Boolean(preview)}
+        src={preview?.src ?? ""}
+        name={preview?.name ?? ""}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null);
+        }}
+      />
+    </>
   );
 }
 
