@@ -15,9 +15,9 @@ export interface ChatFilePart {
 }
 
 export interface ChatImagePart {
-  type: 'file';
+  type: 'image';
+  image: string;
   mediaType: string;
-  url: string;
 }
 
 export interface ChatAttachmentInput {
@@ -88,9 +88,9 @@ export class ChatAttachmentsService {
 
       if (type.kind === 'image') {
         images.push({
-          type: 'file',
+          type: 'image',
+          image: `data:${type.contentType};base64,${Buffer.from(bytes).toString('base64')}`,
           mediaType: type.contentType,
-          url: `data:${type.contentType};base64,${Buffer.from(bytes).toString('base64')}`,
         });
         continue;
       }

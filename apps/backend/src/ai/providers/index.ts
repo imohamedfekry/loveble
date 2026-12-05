@@ -2,4 +2,4 @@ import { getModel } from '../bifrost';
 
 export { getModel };
 
-export const DEFAULT_AGENT_MODEL = 'ollama/gemma4:31b-cloud';
+export const DEFAULT_AGENT_MODEL = 'groq/openai/gpt-oss-20b';
